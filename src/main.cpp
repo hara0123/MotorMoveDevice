@@ -143,8 +143,10 @@ void loop() {
   {
     noInterrupts();
     motorControlQueue_ = false;
-    MotorDrive(controllerData.cmd, controllerData.speed);
+    int cmd = controllerData.cmd;
+    int speed = controllerData.speed;
     interrupts();
+    MotorDrive(cmd, speed);
   }
 
   if(drawQueue_)
@@ -213,18 +215,19 @@ void MotorDrive(int mode, int speed)
       // 正転
       L6470_run(L6470_NORMAL, speed);
       motorStatus = CurrentMotorDriveMode::NORMAL;
-      Serial.println("Run Normal");
+      sprintf(statusText[2], "Run Normal");
       break;
     case 2:
       // 逆転
       L6470_run(L6470_REVERSAL, speed);
       motorStatus = CurrentMotorDriveMode::REVERSAL;
-      Serial.println("Run Reversal");
+      sprintf(statusText[2], "Run Reversal");
       break;
     default:
       // 停止
       L6470_softhiz(); //保持トルクなし
       motorStatus = CurrentMotorDriveMode::STOP;
+      sprintf(statusText[2], "Stop wo Torque");
       break;
   }
 }
@@ -263,11 +266,9 @@ void SwitchCheck()
     {
       case CurrentMotorDriveMode::NORMAL:
         MotorDrive(2, controllerData.speed);
-        sprintf(statusText[2], "Run Reversal");
         break;
       case CurrentMotorDriveMode::REVERSAL:
         MotorDrive(1, controllerData.speed);
-        sprintf(statusText[2], "Run Normal");
         break;
     }
   }
@@ -281,11 +282,9 @@ void SwitchCheck()
     {
       case CurrentMotorDriveMode::NORMAL:
         MotorDrive(2, controllerData.speed);
-        sprintf(statusText[2], "Run Reversal");
         break;
       case CurrentMotorDriveMode::REVERSAL:
         MotorDrive(1, controllerData.speed);
-        sprintf(statusText[2], "Run Normal");
         break;
     }
   }
