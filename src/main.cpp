@@ -1,4 +1,7 @@
 #include <Arduino.h>
+
+#include <Adafruit_SSD1306.h>
+
 #include "ESPNowEz.h"
 
 #include "L6470_kitanokuni.h"
@@ -17,6 +20,10 @@
 
 #define SPI_CLOCK_FREQ 2000000
 
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 32
+#define DISPLAY_NORESET -1
+
 // 数値は適当で良い
 #define DEBUG_TEXT_LEN 30
 
@@ -28,6 +35,7 @@ volatile uint32_t timerCount = 0;
 
 // タイマー処理で発動する時間、単位はms
 #define SWITCH_CHECK_TIMING 20 // ボタンチェックの間隔、TIMER_COUNT_RESET_TIMINGの約数であること
+#define OLED_DRAW_TIMING 20 // OLED更新の間隔、TIMER_COUNT_RESET_TIMINGの約数であること
 #define HEART_BEAT_SEND_TIMING 1000 // ハートビート信号を送る間隔、TIMER_COUNT_RESET_TIMINGの約数であること
 #define TIMER_COUNT_RESET_TIMING 600000UL // 600[sec.] = 10[min.] このタイミングで強制消灯 
 
@@ -49,14 +57,23 @@ InputManager rearSW(REAR_SWITCH_PIN);
 volatile bool serialOutQueue_;
 volatile bool motorControlQueue_;
 volatile bool switchCheckQueue_;
+volatile bool drawQueue_;
 
 char debugText_[DEBUG_TEXT_LEN];
+
+// [0]: ESP32 Macアドレス
+// [1]: スイッチ状態
+// [2]: モーター状態
+char statusText[3][20];
+
+Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, DISPLAY_NORESET);
 
 void onTimer();
 void SwitchCheck();
 void OnDataReceived(const esp_now_recv_info* info, const uint8_t* data, int data_len);
 void L6470Setup();
 void MotorDrive(int mode, int speed); // mode = 0：停止、mode = 1：正転、mode = 2：逆転
+void DrawStatus();
 
 void setup() {
   // put your setup code here, to run once:
@@ -79,12 +96,33 @@ void setup() {
   pinMode(FRONT_SWITCH_PIN, INPUT_PULLUP);
   pinMode(REAR_SWITCH_PIN, INPUT_PULLUP);
 
+  Wire.begin();
+  if (!display.begin(SSD1306_SWITCHCAPVCC, 0x3C))
+  {
+    Serial.println(F("SSD1306:0 allocation failed"));
+    while(1)
+      ;
+  }
+
+  display.setRotation(0);
+  display.setTextColor(SSD1306_WHITE);
+
+  display.ssd1306_command(SSD1306_SETCONTRAST);
+  display.ssd1306_command(1);
+
+  statusText[0][0] = '\0';
+  statusText[1][0] = '\0';
+  statusText[2][0] = '\0';
+
   motorControlQueue_ = false;
   serialOutQueue_ = false;
   switchCheckQueue_ = false;
+  drawQueue_ = false;
 
   Serial.begin(115200);
   Serial.println(espnow.GetMacAddrChar());
+
+  strcpy(statusText[0], espnow.GetMacAddrChar());
 
   timer = timerBegin(TIMER_FREQ);
   timerAttachInterrupt(timer, &onTimer);
@@ -107,6 +145,15 @@ void loop() {
     motorControlQueue_ = false;
     MotorDrive(controllerData.cmd, controllerData.speed);
     interrupts();
+  }
+
+  if(drawQueue_)
+  {
+    noInterrupts();
+    drawQueue_ = false;
+    interrupts();
+    DrawStatus();
+    display.display();
   }
 
   if(serialOutQueue_)
@@ -190,6 +237,11 @@ void IRAM_ATTR onTimer()
     switchCheckQueue_ = true;
   }
 
+  if(timerCount % OLED_DRAW_TIMING == 0)
+  {
+    drawQueue_ = true;
+  }
+
   timerCount+=1;
   if(timerCount == TIMER_COUNT_RESET_TIMING)
   {
@@ -205,17 +257,17 @@ void SwitchCheck()
   if(frontSW.GetKeyDown())
   {
     // 前方スイッチ反応
-    Serial.println("Front Hit");
+    sprintf(statusText[1], "Front Hit");
 
     switch(motorStatus)
     {
       case CurrentMotorDriveMode::NORMAL:
         MotorDrive(2, controllerData.speed);
-        Serial.println("  N -> R");
+        sprintf(statusText[2], "Run Reversal");
         break;
       case CurrentMotorDriveMode::REVERSAL:
         MotorDrive(1, controllerData.speed);
-        Serial.println("  R -> N");
+        sprintf(statusText[2], "Run Normal");
         break;
     }
   }
@@ -223,21 +275,41 @@ void SwitchCheck()
   if(rearSW.GetKeyDown())
   {
     // 後方スイッチ反応
-    Serial.println("Rear Hit");
+    sprintf(statusText[1], "Rear Hit");
 
     switch(motorStatus)
     {
       case CurrentMotorDriveMode::NORMAL:
         MotorDrive(2, controllerData.speed);
-        Serial.println("  N -> R");
+        sprintf(statusText[2], "Run Reversal");
         break;
       case CurrentMotorDriveMode::REVERSAL:
         MotorDrive(1, controllerData.speed);
-        Serial.println("  R -> N");
+        sprintf(statusText[2], "Run Normal");
         break;
     }
   }
 
   frontSW.Update();
   rearSW.Update();
+}
+
+void DrawStatus()
+{
+  display.clearDisplay();
+
+  // 1行目
+  display.setTextSize(1);
+  display.setCursor(0, 0);
+  display.print(statusText[0]);
+
+  // 2行目
+  display.setTextSize(2);
+  display.setCursor(0, 8);
+  display.print(statusText[1]);
+
+  // 3行目
+  display.setTextSize(1);
+  display.setCursor(0, 23);
+  display.print(statusText[2]);
 }
